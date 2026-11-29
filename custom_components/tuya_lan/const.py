@@ -25,9 +25,16 @@ DP_BULB_BRIGHTNESS = "22"  # 10..1000
 DP_BULB_COLOR_TEMP = "23"  # 0..1000
 DP_BULB_HSV = "24"  # hex "hhhhssssvvvv": h 0..360, s 0..1000, v 0..1000
 
+# The only data points kept from each device type; anything else is ignored.
+DEVICE_DPS = {
+    TYPE_BULB: frozenset({DP_BULB_SWITCH, DP_BULB_MODE, DP_BULB_BRIGHTNESS, DP_BULB_COLOR_TEMP, DP_BULB_HSV}),
+    TYPE_PLUG: frozenset({DP_PLUG_SWITCH}),
+}
+
 # Connection timing (seconds)
 HEARTBEAT_INTERVAL = 10  # send a heartbeat after this long without traffic
 READ_TIMEOUT = 30  # no frame at all for this long: connection is dead
 FULL_POLL_INTERVAL = 300  # ask for all data points this often as a safety net
 UNAVAILABLE_GRACE = 30  # only show "unavailable" after this long disconnected
 RECONNECT_BACKOFF = (2, 5, 10, 30, 60)
+CONFIRM_TIMEOUT = 5  # re-ask the device if it hasn't confirmed a command by then

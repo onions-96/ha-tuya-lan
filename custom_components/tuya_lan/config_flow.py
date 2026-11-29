@@ -41,7 +41,8 @@ def _validate(data: dict[str, Any]) -> dict[str, str]:
         errors[CONF_HOST] = "invalid_host"
     if len(str(data[CONF_LOCAL_KEY]).encode("utf-8")) != 16:
         errors[CONF_LOCAL_KEY] = "invalid_key"
-    if not str(data[CONF_DEVICE_ID]).isalnum():
+    device_id = str(data[CONF_DEVICE_ID])
+    if not (device_id.isascii() and device_id.isalnum()):
         errors[CONF_DEVICE_ID] = "invalid_device_id"
     if data[CONF_PROTOCOL_VERSION] not in SUPPORTED_VERSIONS:
         errors[CONF_PROTOCOL_VERSION] = "unsupported_version"

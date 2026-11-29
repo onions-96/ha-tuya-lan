@@ -10,7 +10,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_NAME, Platform
 from homeassistant.core import HomeAssistant
 
-from .const import CONF_DEVICE_ID, CONF_LOCAL_KEY, CONF_PROTOCOL_VERSION
+from .const import CONF_DEVICE_ID, CONF_DEVICE_TYPE, CONF_LOCAL_KEY, CONF_PROTOCOL_VERSION, DEVICE_DPS
 from .device import TuyaLanDevice
 
 PLATFORMS = [Platform.LIGHT, Platform.SWITCH]
@@ -26,6 +26,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: TuyaLanConfigEntry) -> b
         device_id=entry.data[CONF_DEVICE_ID],
         local_key=entry.data[CONF_LOCAL_KEY],
         version=entry.data[CONF_PROTOCOL_VERSION],
+        known_dps=DEVICE_DPS[entry.data[CONF_DEVICE_TYPE]],
     )
     entry.runtime_data = device
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)

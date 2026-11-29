@@ -11,6 +11,7 @@ from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 
 from .const import (
+    CONFIRM_TIMEOUT,
     FULL_POLL_INTERVAL,
     HEARTBEAT_INTERVAL,
     READ_TIMEOUT,
@@ -35,11 +36,16 @@ class TuyaLanDevice:
         device_id: str,
         local_key: str,
         version: str,
+        known_dps: frozenset[str],
     ) -> None:
         self.hass = hass
         self.name = name
         self.device_id = device_id
         self.dps: dict[str, DpValue] = {}
+        self._known_dps = known_dps
+        # Data points we've sent but the device hasn't reported back yet.
+        self._unconfirmed: set[str] = set()
+        self._confirm_timer: asyncio.TimerHandle | None = None
         self.available = False
         self._client = TuyaClient(host, device_id, local_key, version)
         self._listeners: list[Callable[[], None]] = []
@@ -80,7 +86,8 @@ class TuyaLanDevice:
                 pass
             self._task = None
         await self._client.close()
-        # After the task has stopped, so its cleanup can't schedule a new one.
+        # After the task has stopped, so its cleanup can't schedule new ones.
+        self._cancel_confirm()
         if self._unavailable_timer:
             self._unavailable_timer.cancel()
             self._unavailable_timer = None
@@ -107,6 +114,7 @@ class TuyaLanDevice:
                 _LOGGER.exception("%s: unexpected error, reconnecting", self.name)
             finally:
                 await self._client.close()
+                self._cancel_confirm()
                 self._schedule_unavailable()
             delay = RECONNECT_BACKOFF[min(failures, len(RECONNECT_BACKOFF) - 1)]
             failures += 1
@@ -124,11 +132,10 @@ class TuyaLanDevice:
                     await self._client.send_heartbeat()
                 last_tx = now
             wait = max(0.1, HEARTBEAT_INTERVAL - (now - last_tx))
-            try:
-                frame = await asyncio.wait_for(self._client.read_frame(), wait)
-            except TimeoutError:
+            frame = await self._client.read_frame(idle_timeout=wait)
+            if frame is None:
                 if time.monotonic() - last_rx > READ_TIMEOUT:
-                    raise TimeoutError("device stopped responding") from None
+                    raise TimeoutError("device stopped responding")
                 continue
             last_rx = time.monotonic()
             self._set_available()
@@ -140,6 +147,11 @@ class TuyaLanDevice:
                 _LOGGER.debug("%s: ignoring undecodable frame (cmd %s): %s", self.name, frame.cmd, err)
                 continue
             if dps:
+                # Keep only what this device type uses, so a buggy or hostile
+                # device can't grow memory with endless new data points.
+                dps = {k: v for k, v in dps.items() if k in self._known_dps}
+            if dps:
+                self._unconfirmed.difference_update(dps)
                 self.dps.update(dps)
                 self._notify()
 
@@ -175,11 +187,47 @@ class TuyaLanDevice:
         """Send data points to the device and show them straight away."""
         if not self._client.connected:
             raise HomeAssistantError(f"{self.name} is not connected")
+        # Marked before sending: the device's confirmation can arrive while
+        # send_dps is still waiting for the write to finish.
+        self._unconfirmed.update(dps)
         try:
             await self._client.send_dps(dps)
         except (OSError, ConnectionError) as err:
+            self._unconfirmed.difference_update(dps)
             raise HomeAssistantError(f"Could not send to {self.name}: {err}") from err
-        # The device confirms with a status message; update optimistically so
-        # the UI doesn't flick back in the meantime.
-        self.dps.update(dps)
+        # Update optimistically so the UI doesn't flick back while the device
+        # confirms. If it hasn't confirmed within CONFIRM_TIMEOUT, its real
+        # state is read back (see _confirm_overdue).
+        # Data points the device already reported back are left as it reported them.
+        pending = {k: v for k, v in dps.items() if k in self._unconfirmed}
+        if not pending:
+            return
+        if self._confirm_timer:
+            self._confirm_timer.cancel()
+        self._confirm_timer = self.hass.loop.call_later(CONFIRM_TIMEOUT, self._confirm_overdue)
+        self.dps.update(pending)
         self._notify()
+
+    @callback
+    def _confirm_overdue(self) -> None:
+        self._confirm_timer = None
+        if self._unconfirmed and self._client.connected:
+            # The device didn't report back what we sent, so the UI may be showing
+            # a state it never reached. Ask for its real state; the read loop
+            # applies the reply.
+            _LOGGER.debug("%s: %s not confirmed, re-reading the device", self.name, sorted(self._unconfirmed))
+            self._unconfirmed.clear()
+            self.hass.async_create_background_task(self._requery(), f"tuya_lan {self.name} re-read")
+
+    async def _requery(self) -> None:
+        try:
+            await self._client.send_query()
+        except (OSError, ConnectionError):
+            pass  # the read loop notices a dead connection and reconnects
+
+    @callback
+    def _cancel_confirm(self) -> None:
+        self._unconfirmed.clear()
+        if self._confirm_timer:
+            self._confirm_timer.cancel()
+            self._confirm_timer = None
