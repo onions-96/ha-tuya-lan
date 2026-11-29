@@ -73,6 +73,6 @@ for the same device.
    temperature (confirm warm/cold match the slider) and colour.
 2. Move the other bulbs. Keep entity IDs, areas and labels the same so automations and
    the dashboard keep working.
-3. Terrarium plugs last, after the bulbs have been reliable for a few days. Check the
+3. Plugs last, after the bulbs have been reliable for a few days. Check the
    automations that use them fire correctly.
 4. Remove Tuya Local.
