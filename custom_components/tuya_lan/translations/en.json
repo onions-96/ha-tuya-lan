@@ -1,0 +1,41 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Add a Tuya device",
+        "menu_options": {
+          "copy_tuya_local": "Copy settings from a Tuya Local device",
+          "manual": "Enter settings by hand"
+        }
+      },
+      "copy_tuya_local": {
+        "title": "Copy from Tuya Local",
+        "description": "Reads the address and local key saved by Tuya Local. Tuya Local itself is not changed. A device only accepts one local connection, so this one stays unavailable until the Tuya Local device is removed or disabled.",
+        "data": { "source_entry": "Tuya Local device" }
+      },
+      "manual": {
+        "title": "Enter device settings",
+        "data": {
+          "name": "Name",
+          "host": "IP address",
+          "device_id": "Device ID",
+          "local_key": "Local key",
+          "protocol_version": "Protocol version",
+          "device_type": "Device type"
+        }
+      }
+    },
+    "error": {
+      "invalid_host": "Enter an IP address (reserve it on your router so it never changes).",
+      "invalid_key": "The local key must be exactly 16 characters.",
+      "invalid_device_id": "The device ID should only contain letters and numbers.",
+      "unsupported_version": "Only protocol versions 3.3 and 3.5 are supported.",
+      "unsupported_type": "Unsupported device type."
+    },
+    "abort": {
+      "already_configured": "This device is already set up.",
+      "no_tuya_local_devices": "No supported Tuya Local devices were found.",
+      "tuya_local_settings_unusable": "That Tuya Local device's saved settings can't be used (unsupported protocol version or missing key)."
+    }
+  }
+}

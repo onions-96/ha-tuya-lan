@@ -1,0 +1,12 @@
+{
+  "domain": "tuya_lan",
+  "name": "Tuya LAN (minimal)",
+  "codeowners": [],
+  "config_flow": true,
+  "dependencies": [],
+  "documentation": "https://github.com/onions-96/ha-tuya-lan",
+  "integration_type": "device",
+  "iot_class": "local_push",
+  "requirements": [],
+  "version": "0.1.0"
+}

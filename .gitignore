@@ -1,0 +1,25 @@
+# Python and tool caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+.venv/
+venv*/
+
+# Never commit secrets or device data
+.env
+.env.*
+*.token
+.ha_token
+secrets.yaml
+*diag*.json
+*.log
+
+# OS and editor files
+.DS_Store
+.vscode/
+.idea/
+*.swp
