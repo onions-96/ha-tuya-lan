@@ -34,14 +34,26 @@ Tuya libraries at runtime.
 
 - Makes outgoing TCP connections to the configured device IPs on port 6668. Opens no ports
   and does not listen for broadcasts.
-- Every frame from a device is integrity-checked (CRC for 3.3, AES-GCM tag for 3.5) and
-  rejected if wrong. Padding is verified. Frame sizes are capped before reading.
-- 3.5: fresh random session nonce and GCM nonce per message; the device must prove it knows
-  the local key (HMAC, compared in constant time) before anything else is accepted.
-- 3.3 is weak by design (AES-ECB, no replay protection). That's a limit of the plugs, not
-  of this code; it only matters to someone already on the home network.
-- Only flat data points (`bool`/`int`/`str`) are accepted from devices; anything else is dropped.
-- Local keys are stored in the config entry (like Tuya Local) and never logged.
+- 3.5 (bulbs): every frame from the device is authenticated with AES-GCM (header included)
+  and rejected if wrong. The device must prove it knows the local key (HMAC, compared in
+  constant time) before anything else is accepted. Each connection gets a fresh session
+  key, every message a fresh random nonce, and a frame whose nonce was already seen on the
+  connection is rejected as a replay.
+- 3.3 (plugs): **weak by design, and this code can't fix it.** AES-ECB with a CRC32: the
+  CRC only detects corruption, not tampering, and there is no replay protection. Anyone on
+  the local network who has recorded traffic could replay an old on/off command to a plug,
+  or an old status to Home Assistant, or take the plug's single connection slot. Treat the
+  local network as the security boundary: keep it private, and if possible put the plugs
+  where only Home Assistant can reach them. Don't rely on a 3.3 plug alone for anything
+  safety-critical (for example, give a heater its own hardware thermostat).
+- Frame sizes are capped before reading, padding is verified, and a stream that loses sync
+  is dropped rather than resynchronised.
+- Only flat data points (`bool`/`int`/`str`) that the device type actually uses are kept;
+  everything else from a device is ignored. Values are clamped to their valid ranges.
+- Commands update the UI straight away, but if the device doesn't confirm within 5 seconds
+  its real state is read back, so the UI can't keep showing a state the device never reached.
+- Local keys are stored in the config entry (like Tuya Local), never logged, and are also
+  in Home Assistant backups, so keep backups encrypted.
 
 ## Behaviour matched to Tuya Local
 
@@ -52,7 +64,7 @@ data point 0 = 6500 K, 1000 = 2700 K.
 
 ## Tests
 
-32 tests. The fake device in `tests/fake_device.py` is written with tinytuya 1.21.1's own
+41 tests. The fake device in `tests/fake_device.py` is written with tinytuya 1.21.1's own
 pack/unpack and AES code, so the protocol is checked against an independent
 implementation, not against itself. The integration tests run inside real Home Assistant
 (2026.2.3, the newest that runs on Python 3.13; production is 2026.11.3, whose source was

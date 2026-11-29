@@ -78,6 +78,10 @@ DP_QUERY_NEW = 0x10
 # Same ceiling as tinytuya (MAX_PAYLOAD_LENGTH): a header claiming more than
 # this is treated as a corrupt or hostile stream.
 MAX_FRAME_LENGTH = 1440
+# 3.5 frames from the device are checked against every GCM nonce already seen on
+# the connection, so a recorded frame can't be replayed. After this many frames
+# the connection is renewed (new session key) to keep that memory bounded.
+REPLAY_WINDOW = 8192
 
 VERSION_33 = "3.3"
 VERSION_35 = "3.5"
@@ -269,6 +273,7 @@ class TuyaClient:
         self._local_key = key
         self._key = key  # replaced by the session key for 3.5
         self._seqno = 1
+        self._seen_nonces: set[bytes] = set()
         self._reader: asyncio.StreamReader | None = None
         self._writer: asyncio.StreamWriter | None = None
         self._write_lock = asyncio.Lock()
@@ -281,6 +286,7 @@ class TuyaClient:
         """Open the connection (and negotiate a session key for 3.5)."""
         await self.close()
         self._seqno = 1
+        self._seen_nonces = set()
         self._key = self._local_key
         self._reader, self._writer = await asyncio.wait_for(
             asyncio.open_connection(self.host, self.port), timeout
@@ -344,12 +350,33 @@ class TuyaClient:
 
     # -- receiving ---------------------------------------------------------- #
 
-    async def read_frame(self) -> Frame:
-        """Read and verify the next frame. Raises on any malformed frame."""
+    async def read_frame(self, idle_timeout: float | None = None, body_timeout: float = 10) -> Frame | None:
+        """Read and verify the next frame. Raises on any malformed frame.
+
+        With idle_timeout, returns None if no frame has started arriving by then.
+        The timeout only applies while waiting for a frame to start: once its
+        first bytes are read, the rest must follow within body_timeout, so a
+        timeout can never cut a frame in half and desynchronise the stream.
+        """
         if self._reader is None:
             raise ConnectionError("not connected")
         reader = self._reader
-        prefix = await reader.readexactly(4)
+        if idle_timeout is None:
+            prefix = await reader.readexactly(4)
+        else:
+            try:
+                # Safe to cancel: readexactly takes nothing from the buffer
+                # until all 4 bytes are there.
+                prefix = await asyncio.wait_for(reader.readexactly(4), idle_timeout)
+            except TimeoutError:
+                return None
+        try:
+            async with asyncio.timeout(body_timeout):
+                return await self._read_frame_body(reader, prefix)
+        except TimeoutError:
+            raise TuyaProtocolError("device stopped in the middle of a frame") from None
+
+    async def _read_frame_body(self, reader: asyncio.StreamReader, prefix: bytes) -> Frame:
         if prefix == PREFIX_55AA_BIN:
             if self.version != VERSION_33:
                 raise TuyaProtocolError("unexpected 3.3 frame on a 3.5 connection")
@@ -367,7 +394,15 @@ class TuyaClient:
             if not GCM_NONCE_LEN + GCM_TAG_LEN <= length <= MAX_FRAME_LENGTH:
                 raise TuyaProtocolError(f"implausible frame length {length}")
             frame = prefix + rest + await reader.readexactly(length + 4)
-            return unpack_6699(self._key, frame)
+            result = unpack_6699(self._key, frame)
+            # Only after authentication, so forged frames can't fill the set.
+            nonce = frame[HEADER_6699.size : HEADER_6699.size + GCM_NONCE_LEN]
+            if nonce in self._seen_nonces:
+                raise TuyaProtocolError("replayed frame (GCM nonce seen before)")
+            if len(self._seen_nonces) >= REPLAY_WINDOW:
+                raise TuyaProtocolError("renewing the connection's session key")
+            self._seen_nonces.add(nonce)
+            return result
         # Out of sync or not a Tuya device: drop the connection rather than
         # trying to resynchronise on attacker-controlled data.
         raise TuyaProtocolError("bad frame prefix")

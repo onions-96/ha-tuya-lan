@@ -47,6 +47,8 @@ class FakeDevice:
         self.received: list[tuple[int, bytes]] = []
         self.seq = 100
         self.finish_ok = None
+        self.ignore_control = False  # simulate a device that silently ignores commands
+        self.last_push: bytes | None = None
         self.server = None
         self.writer = None
 
@@ -99,7 +101,17 @@ class FakeDevice:
 
     async def push(self, dps):
         self.dps.update(dps)
-        self.writer.write(self._frame(P.STATUS,self._status_payload(dps)))
+        self.last_push = self._frame(P.STATUS, self._status_payload(dps))
+        self.writer.write(self.last_push)
+        await self.writer.drain()
+
+    async def replay_last_push(self):
+        """Send the exact bytes of the last pushed frame again, as an attacker would."""
+        self.writer.write(self.last_push)
+        await self.writer.drain()
+
+    async def send_raw(self, data: bytes):
+        self.writer.write(data)
         await self.writer.drain()
 
     async def _handle(self, reader, writer):
@@ -126,6 +138,8 @@ class FakeDevice:
                     writer.write(self._frame(msg.cmd, self._query_reply()))
                 elif msg.cmd == P.HEART_BEAT:
                     writer.write(self._frame(P.HEART_BEAT, b""))
+                elif msg.cmd in (P.CONTROL, P.CONTROL_NEW) and self.ignore_control:
+                    pass
                 elif msg.cmd in (P.CONTROL, P.CONTROL_NEW):
                     if self.version == "3.5":
                         assert msg.payload.startswith(H.PROTOCOL_35_HEADER)

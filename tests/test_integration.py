@@ -290,3 +290,59 @@ async def test_unload_leaves_nothing_running(hass: HomeAssistant):
     assert await hass.config_entries.async_unload(entry.entry_id)
     assert device._task is None and device._unavailable_timer is None and not device._client.connected
     await dev.stop()
+
+
+# --------------------------------------------------------------------------- #
+# Security review fixes
+# --------------------------------------------------------------------------- #
+
+
+async def test_unknown_dps_dropped_and_brightness_clamped(hass: HomeAssistant):
+    dev, entry = await _setup(hass, "Lamp", "3.5", "rgbcw_bulb", {**BULB_DPS, "20": True})
+    eid = "light.lamp"
+    await _wait_for(hass, eid, lambda s: s.state == STATE_ON)
+    await dev.push({"22": 5000, "99": "junk", "100": 1})  # out of range, plus unknown data points
+    s = await _wait_for(hass, eid, lambda s: s.attributes.get("brightness") == 255)
+    assert 0 <= s.attributes["brightness"] <= 255
+    dps = entry.runtime_data.dps
+    assert set(dps) <= {"20", "21", "22", "23", "24"}  # "25", "26", "99", "100" ignored
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await dev.stop()
+
+
+@pytest.mark.parametrize("version", ["3.3", "3.5"])
+async def test_unconfirmed_command_is_rechecked(hass: HomeAssistant, version):
+    """If a plug ignores a command, the UI goes back to its real state."""
+    with patch("custom_components.tuya_lan.device.CONFIRM_TIMEOUT", 0.3):
+        dev, entry = await _setup(hass, "Plug", version, "plug", PLUG_DPS)
+        eid = "switch.plug"
+        await _wait_for(hass, eid, lambda s: s.state == STATE_ON)
+        dev.ignore_control = True
+        await hass.services.async_call("switch", "turn_off", {"entity_id": eid}, blocking=True)
+        assert hass.states.get(eid).state == STATE_OFF  # shown straight away...
+        await _wait_for(hass, eid, lambda s: s.state == STATE_ON)  # ...corrected once unconfirmed
+        assert dev.dps["1"] is True
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        await dev.stop()
+
+
+async def test_confirmed_command_not_rechecked(hass: HomeAssistant):
+    with patch("custom_components.tuya_lan.device.CONFIRM_TIMEOUT", 0.3):
+        dev, entry = await _setup(hass, "Plug", "3.3", "plug", PLUG_DPS)
+        eid = "switch.plug"
+        await _wait_for(hass, eid, lambda s: s.state == STATE_ON)
+        await hass.services.async_call("switch", "turn_off", {"entity_id": eid}, blocking=True)
+        await _wait_dev(dev, "1", False)
+        await asyncio.sleep(0.6)
+        queries = [c for c, _ in dev.received if c == 10]  # DP_QUERY
+        assert len(queries) == 1  # only the one at connect
+        assert hass.states.get(eid).state == STATE_OFF
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        await dev.stop()
+
+
+async def test_flow_rejects_non_ascii_device_id(hass: HomeAssistant):
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"next_step_id": "manual"})
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {**GOOD, "device_id": "bf١٢٣"})
+    assert result["errors"] == {"device_id": "invalid_device_id"}

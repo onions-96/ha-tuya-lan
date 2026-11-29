@@ -119,7 +119,7 @@ class TuyaLanLight(TuyaLanEntity, LightEntity):
         if self._white:
             value = self._dps.get(DP_BULB_BRIGHTNESS)
             if isinstance(value, int) and not isinstance(value, bool) and value:
-                return value_to_brightness(BRIGHTNESS_RANGE, value)
+                return value_to_brightness(BRIGHTNESS_RANGE, _clamp(value, *BRIGHTNESS_RANGE))
             return None
         hsv = parse_hsv(self._dps.get(DP_BULB_HSV))
         return round(hsv[2] * 255 / HSV_MAX) if hsv else None
